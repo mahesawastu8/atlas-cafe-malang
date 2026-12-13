@@ -625,8 +625,29 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+}
+
+.ctx-engine {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(24, 20, 17, 0.08);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.ctx-summary {
+  flex: 1 0 100%;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(184, 74, 36, 0.25);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.42;
+  color: var(--ink);
 }
 
 .nearby-strip {
@@ -884,6 +905,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-ai-reason {
+  font-size: 11.8px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.35;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .row-actions {
@@ -2705,50 +2737,256 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     { label: 'Pet Friendly', q: ['pet', 'kucing', 'anjing', 'hewan', 'cat cafe'], sig: ['pet friendly', 'cat'] },
   ];
 
-  function runClientSemantic(q, opts) {
-    const ql = q.toLowerCase();
-    const toks = ql.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !['yang', 'buat', 'untuk', 'dan', 'atau', 'dengan', 'di', 'ke', 'dari', 'ada', 'yg', 'nya', 'tempat'].includes(w));
-    const matchedConcepts = [];
-    const conceptSigs = new Set();
-    for (const c of STATIC_CONCEPTS) {
-      if (c.q.some((kw) => ql.includes(kw))) {
-        matchedConcepts.push(c.label);
-        c.sig.forEach((s) => conceptSigs.add(s));
+  let CLIENT_GEO_KG = null;
+  function getClientGeoKG() {
+    if (CLIENT_GEO_KG && CLIENT_GEO_KG.n === CAFES.length) return CLIENT_GEO_KG;
+    const kecAcc = {};
+    const kelAcc = {};
+    const normK = (s) => String(s || '').normalize('NFKD').replace(/[^\x00-\x7F]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    for (const c of CAFES) {
+      if (c.la == null || c.lo == null) continue;
+      if (c.k) {
+        const shortK = c.k.replace(/\s*\([^)]*\)/g, '').trim();
+        for (const ak of new Set([normK(c.k), normK(shortK)])) {
+          if (ak.length >= 3) {
+            if (!kecAcc[ak]) kecAcc[ak] = { name: c.k, lat: 0, lon: 0, n: 0 };
+            kecAcc[ak].lat += c.la; kecAcc[ak].lon += c.lo; kecAcc[ak].n++;
+          }
+        }
+      }
+      if (c.kel) {
+        const klk = normK(c.kel);
+        if (klk.length >= 4) {
+          if (!kelAcc[klk]) kelAcc[klk] = { name: c.kel, kec: c.k, lat: 0, lon: 0, n: 0 };
+          kelAcc[klk].lat += c.la; kelAcc[klk].lon += c.lo; kelAcc[klk].n++;
+        }
       }
     }
+    const kecMap = {};
+    for (const [k, v] of Object.entries(kecAcc)) kecMap[k] = { name: v.name, lat: v.lat / v.n, lon: v.lon / v.n, count: v.n };
+    const kelMap = {};
+    for (const [k, v] of Object.entries(kelAcc)) kelMap[k] = { name: v.name, kec: v.kec, lat: v.lat / v.n, lon: v.lon / v.n, count: v.n };
+    CLIENT_GEO_KG = { n: CAFES.length, kecMap, kelMap, allKeys: [...new Set([...Object.keys(kecMap), ...Object.keys(kelMap)])] };
+    return CLIENT_GEO_KG;
+  }
+
+  function runClientSemantic(q, opts) {
+    const t0 = performance.now();
+    const normK = (s) => String(s || '').normalize('NFKD').replace(/[^\x00-\x7F]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const raw = (q || '').trim();
+    let work = ' ' + raw.toLowerCase().replace(/[,;!?]+/g, ' ') + ' ';
+    const kg = getClientGeoKG();
+    const pills = [];
+
+    // 1. Parse constraints (price, rating, negations, modes, vibes)
+    let maxPriceRb = null;
+    const mMax = work.match(/(?:di\s*bawah|dibawah|bawah|under|maks(?:imal)?|max|budget|<=|<)\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(rb|k|ribu)?\b/);
+    if (mMax) {
+      let v = parseFloat(mMax[1].replace(/\./g, '').replace(',', '.'));
+      if (v >= 1000) v = Math.round(v / 1000);
+      if (v >= 5 && v <= 500) { maxPriceRb = v; pills.push(`Maks Rp ${Math.round(v)}rb`); }
+      work = work.replace(mMax[0], ' ');
+    }
+    let minRat = opts.minRating || 0;
+    const mRat = work.match(/(?:rating|bintang|star)\s*(?:di\s*atas|diatas|min|>=|>)?\s*([1-5][.,]\d)\+?/);
+    if (mRat) { minRat = Math.max(minRat, parseFloat(mRat[1].replace(',', '.'))); pills.push(`Rating ${minRat.toFixed(1)}+`); work = work.replace(mRat[0], ' '); }
+
+    const exclWarkop = /\b(?:jangan|bukan|no|non|selain|tanpa|anti)\s+warkop\b/.test(work);
+    if (exclWarkop) { pills.push('Non-Warkop'); work = work.replace(/\b(?:jangan|bukan|no|non|selain|tanpa|anti)\s+warkop\b/g, ' '); }
+    const nonCoffee = /\b(?:non[\s\-]?kopi|tanpa\s+kopi|bukan\s+kopi)\b/.test(work);
+    if (nonCoffee) { pills.push('Non-Kopi'); work = work.replace(/\b(?:non[\s\-]?kopi|tanpa\s+kopi|bukan\s+kopi)\b/g, ' '); }
+    const want24 = opts.only24 || /\b(24\s*jam|24jam|begadang|tengah malam|subuh)\b/.test(work);
+    if (want24 && !opts.only24) pills.push('24 Jam / Begadang');
+    const wantWfc = opts.onlyWfc || /\b(wfc|nugas|skripsi|laptop|colokan|wifi|wi-fi|coworking)\b/.test(work);
+    if (wantWfc && !opts.onlyWfc) pills.push('WFC & Nugas');
+    const hiddenGem = /\b(hidden\s*gem|tersembunyi|underrated|sepi\s+enak)\b/.test(work);
+    if (hiddenGem) pills.push('Hidden Gem');
+    const wantBudget = /\b(murah|hemat|murmer|terjangkau|mahasiswa)\b/.test(work);
+    if (wantBudget) { if (maxPriceRb === null) maxPriceRb = 30; pills.push('Hemat / Mahasiswa'); }
+
+    // 2. Detect Geo entity (Landmark -> Kecamatan -> Kelurahan -> Fuzzy typo)
+    let geo = null;
+    const qNorm = normK(raw);
+    const exactNameHit = qNorm.length >= 5 && CAFES.some((c) => normK(c.n) === qNorm);
+    if (!exactNameHit) {
+      for (const lm of LANDMARKS) {
+        for (const al of lm.names) {
+          const rx = new RegExp('(?:^|\\s)(?:dekat\\s+|deket\\s+|sekitar\\s+|di\\s+|kawasan\\s+|area\\s+)?' + al.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|\\s)', 'i');
+          if (rx.test(work)) {
+            geo = { kind: 'landmark', name: lm.label, label: `${lm.label} (${lm.radius} km)`, lat: lm.lat, lon: lm.lon, radius: lm.radius };
+            work = work.replace(rx, ' ');
+            break;
+          }
+        }
+        if (geo) break;
+      }
+      if (!geo) {
+        const words = (work.match(/[a-z0-9]{2,}/g) || []);
+        const ngrams = [];
+        for (const n of [3, 2, 1]) {
+          for (let i = 0; i <= words.length - n; i++) {
+            const ch = words.slice(i, i + n).join(' ');
+            const nk = normK(ch);
+            if (nk.length >= 3) ngrams.push([ch, nk]);
+          }
+        }
+        for (const [ch, nk] of ngrams) {
+          if (kg.kecMap[nk]) {
+            const inf = kg.kecMap[nk];
+            geo = { kind: 'kec', name: inf.name, label: `Kec. ${inf.name}`, lat: inf.lat, lon: inf.lon, radius: 5.0 };
+            work = work.replace(new RegExp(ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
+            break;
+          }
+        }
+        if (!geo) {
+          for (const [ch, nk] of ngrams) {
+            if (nk.length >= 4 && kg.kelMap[nk]) {
+              const inf = kg.kelMap[nk];
+              geo = { kind: 'kel', name: inf.name, kec: inf.kec, label: `${inf.name} (${inf.kec})`, lat: inf.lat, lon: inf.lon, radius: 2.4 };
+              work = work.replace(new RegExp(ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
+              break;
+            }
+          }
+        }
+        if (!geo) {
+          for (const [ch, nk] of ngrams) {
+            if (nk.length >= 6 && !FOOD_SYNONYMS[ch]) {
+              let bestK = null, bestEd = 3;
+              for (const gk of kg.allKeys) {
+                if (Math.abs(gk.length - nk.length) > 2) continue;
+                const ed = levenshtein(nk, gk);
+                if (ed <= (nk.length >= 8 ? 2 : 1) && ed < bestEd) { bestEd = ed; bestK = gk; }
+              }
+              if (bestK) {
+                const inf = kg.kecMap[bestK] || kg.kelMap[bestK];
+                const isKec = !!kg.kecMap[bestK];
+                geo = { kind: isKec ? 'kec' : 'kel', name: inf.name, kec: inf.kec || '', label: isKec ? `Kec. ${inf.name}` : `${inf.name} (${inf.kec})`, lat: inf.lat, lon: inf.lon, radius: isKec ? 5.0 : 2.4 };
+                work = work.replace(new RegExp(ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (geo) pills.unshift(`Lokasi: ${geo.label}`);
+    }
+
+    // 3. Concept & Food signals
+    const conceptSigs = new Set();
+    for (const sc of STATIC_CONCEPTS) {
+      if (sc.q.some((kw) => raw.toLowerCase().includes(kw))) {
+        if (!pills.includes(sc.label)) pills.push(sc.label);
+        sc.sig.forEach((s) => conceptSigs.add(s));
+      }
+    }
+    const toks = (work.match(/[a-z0-9]{2,}/g) || []).filter((w) => !STOPWORDS.has(w) && !['di', 'ke', 'dari', 'yang', 'buat', 'untuk', 'dan', 'atau', 'dengan', 'ada', 'yg', 'tempat', 'cafe', 'kafe', 'malang'].includes(w));
+    const expandedToks = [];
+    for (const t of toks) {
+      expandedToks.push(t);
+      if (FOOD_SYNONYMS[t]) FOOD_SYNONYMS[t].slice(0, 3).forEach((s) => expandedToks.push(s));
+    }
+    const isPureGeo = !!geo && toks.length === 0 && !wantWfc && !want24 && !hiddenGem && !nonCoffee;
+
+    // 4. Hybrid scoring across all CAFES
     const scored = [];
+    let exactGeoCnt = 0;
     for (const c of CAFES) {
       if (opts.kec && c.k !== opts.kec) continue;
       if (opts.only24 && !c.h24) continue;
       if (opts.onlyWfc && !c.wfc) continue;
-      if (opts.minRating > 0 && (c.r == null || c.r < opts.minRating)) continue;
+      if (minRat > 0 && (c.r == null || c.r < minRat)) continue;
+      if (exclWarkop && (c.j === 'Warung Kopi / Warkop' || /\b(warkop|warung kopi|giras|angkringan)\b/i.test(c.n))) continue;
+      if (want24 && !c.h24) continue;
+      if (maxPriceRb !== null && c.pmin != null && c.pmin > maxPriceRb) continue;
 
-      let raw = 0;
+      let geoTier = 0;
+      let distKm = null;
+      if (geo) {
+        if (c.la == null || c.lo == null) continue;
+        distKm = haversineKm(geo.lat, geo.lon, c.la, c.lo);
+        const kelMatch = geo.kind === 'kel' && (normK(c.kel) === normK(geo.name) || (c.a || '').toLowerCase().includes(geo.name.toLowerCase()));
+        const kecMatch = geo.kind === 'kec' && c.k.toLowerCase().includes(geo.name.toLowerCase());
+        if (kelMatch || kecMatch) geoTier = 2;
+        else if (distKm <= geo.radius) geoTier = 1;
+        else continue;
+      }
+
+      let sc = 0;
+      const reasons = [];
+      if (exactNameHit && normK(c.n) === qNorm) { sc += 120; reasons.push('Nama cafe cocok langsung'); }
+      if (geo) {
+        if (geoTier === 2) {
+          sc += 65; exactGeoCnt++;
+          reasons.push(geo.kind === 'kel' ? `Tepat di ${geo.name}, ${c.k}` : `Di Kec. ${c.k}`);
+        } else {
+          sc += Math.max(10, 32 - distKm * 6);
+          reasons.push(`${distKm.toFixed(1)} km dari ${geo.name}`);
+        }
+      }
       let tokHits = 0;
-      for (const t of toks) {
-        if (c._nm.includes(t)) { raw += 26; tokHits++; }
-        else if (c._loc.includes(t)) { raw += 18; tokHits++; }
-        else if (c._mn.includes(t) || c._jm.includes(t)) { raw += 16; tokHits++; }
-        else if (c._hay.includes(t)) { raw += 10; tokHits++; }
+      for (const t of new Set(expandedToks)) {
+        if (c._nm.includes(t)) { sc += 32; tokHits++; }
+        else if (c._mn.includes(t) || c._jm.includes(t)) { sc += 24; tokHits++; if (reasons.length < 2) reasons.push(`Menu: ${t}`); }
+        else if (c._loc.includes(t)) { sc += 20; tokHits++; }
+        else if (c._hay.includes(t)) { sc += 12; tokHits++; }
       }
-      let conHits = 0;
       const vbStr = (c.vb || []).join(' ').toLowerCase();
+      let conHits = 0;
       for (const sig of conceptSigs) {
-        if (vbStr.includes(sig) || c._hay.includes(sig)) { raw += 14; conHits++; }
+        if (vbStr.includes(sig) || c._hay.includes(sig)) { sc += 14; conHits++; }
       }
-      if (matchedConcepts.includes('WFC & Fokus') && c.wfc) raw += 20;
-      if (matchedConcepts.includes('24 Jam / Begadang') && c.h24) raw += 24;
-      if (matchedConcepts.includes('Ramah Mahasiswa') && c.pmax != null && c.pmax <= 35) raw += 16;
-      if (tokHits === 0 && conHits === 0) continue;
-      const rat = c.r || 4.3;
-      const revBoost = Math.min(18, Math.log1p(c.v || 0) * 2.4);
-      const sentBoost = c.rs != null ? (c.rs / 100) * 8 : 3;
-      const total = raw + revBoost + sentBoost + (rat - 4.0) * 6;
-      const simPct = Math.max(32, Math.min(98, Math.round(38 + Math.min(60, raw * 0.65))));
-      scored.push({ id: c.id, similarity_pct: simPct, _score: total });
+      if (wantWfc && c.wfc) { sc += 22; reasons.push('Cocok WFC / Laptop'); }
+      if (want24 && c.h24) { sc += 24; reasons.push('Buka 24 Jam'); }
+      if (nonCoffee && /(matcha|tea|teh|cokelat|coklat|dessert|gelato|pastry)/i.test(c._mn + ' ' + c._jm)) { sc += 18; reasons.push('Pilihan Non-Kopi'); }
+      if (hiddenGem) {
+        if ((c.r || 0) >= 4.6 && (c.v || 0) >= 15 && (c.v || 0) <= 350) { sc += 34; reasons.push(`Hidden Gem ★${c.r.toFixed(1)} (${c.v})`); }
+        else if ((c.v || 0) > 1500) sc -= 20;
+      }
+      if (!geo && !exactNameHit && tokHits === 0 && conHits === 0 && !wantWfc && !want24 && !hiddenGem) continue;
+
+      const revs = c.v || 0;
+      const rat = c.r || 4.2;
+      const bayes = (revs * rat + 45 * 4.25) / (revs + 45);
+      const revBoost = Math.min(20, Math.log1p(revs) * (isPureGeo ? 3.2 : 2.1));
+      const sentBoost = c.rs != null ? (c.rs / 100) * 9 : 3;
+      if (c.rs != null && c.rs >= 88 && reasons.length < 3) reasons.push(`Sentimen ${c.rs}%`);
+      const total = sc + (isPureGeo ? geoTier * 40 : 0) + (bayes - 3.8) * 14 + revBoost + sentBoost;
+      const simPct = (isPureGeo && geoTier === 2)
+        ? Math.min(99, Math.max(86, Math.round(85 + Math.min(14, revBoost * 0.65))))
+        : Math.max(42, Math.min(98, Math.round(44 + Math.min(54, sc * 0.58))));
+      scored.push({
+        id: c.id,
+        nama_cafe: c.n,
+        rating: c.r,
+        jumlah_ulasan: revs,
+        distance_km: distKm != null ? Number(distKm.toFixed(2)) : null,
+        similarity_pct: simPct,
+        match_reasons: [...new Set(reasons)].slice(0, 3),
+        _score: total,
+      });
     }
     scored.sort((a, b) => b._score - a._score);
-    return { results: scored.slice(0, opts.k || 60), matched_concepts: matchedConcepts };
+    const res = scored.slice(0, opts.k || 60);
+    let aiSummary = '';
+    if (!res.length) {
+      aiSummary = `Belum ditemukan cafe yang pas untuk "${raw}". Coba longgarkan syarat harga atau lokasi.`;
+    } else {
+      const t1 = res[0], t2 = res[1];
+      const lead = geo
+        ? (exactGeoCnt > 0 ? `Ditemukan ${Math.min(exactGeoCnt, res.length)} cafe tepat di ${geo.label}.` : `Ditemukan ${res.length} cafe di sekitar ${geo.label}.`)
+        : `AI menyaring ${res.length} cafe terbaik${pills.length ? ` (${pills.slice(0, 3).join(' · ')})` : ''}.`;
+      const p1 = `${t1.nama_cafe}${t1.rating ? ` (${t1.rating.toFixed(1)}★ · ${t1.jumlah_ulasan.toLocaleString('id-ID')} ulasan)` : ''}`;
+      const p2 = t2 ? ` & ${t2.nama_cafe}${t2.rating ? ` (${t2.rating.toFixed(1)}★)` : ''}` : '';
+      aiSummary = `${lead} Rekomendasi teratas: ${p1}${p2}.`;
+    }
+    return {
+      engine: 'Hybrid AI V4 Static (Geo-KG + Intent + Menu)',
+      latency_ms: Math.round(performance.now() - t0),
+      results: res,
+      matched_concepts: pills.slice(0, 6),
+      ai_summary: aiSummary,
+      geo_focus: geo ? { lat: geo.lat, lon: geo.lon, label: geo.label, radius_km: geo.radius } : null,
+    };
   }
 
   function buildClientAuditHtml(c, menus, sent, comps) {
@@ -2938,6 +3176,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     aiMode: false,
     aiMatches: null,
     aiConcepts: [],
+    aiSummary: '',
+    aiEngine: '',
+    aiLatencyMs: null,
+    aiGeoFocus: null,
     onlyOpenNow: false,
     only24: false,
     onlyWfc: false,
@@ -3847,14 +4089,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   function showSearchSuggestions() {
     const pop = $('searchPop');
     pop.innerHTML = `
-      <div class="pop-group-label">Pencarian Suasana AI (sqlite-vec)</div>
-      <button class="pop-row ai-row" type="button" data-ai="1" data-q="tempat tenang adem buat baca buku dan nugas lama">${SVG_SPARK}<span>Tempat tenang adem buat baca buku &amp; nugas lama</span></button>
-      <button class="pop-row ai-row" type="button" data-ai="1" data-q="cafe romantis pemandangan gunung buat dinner berdua">${SVG_SPARK}<span>Cafe romantis pemandangan gunung buat dinner</span></button>
-      <button class="pop-row ai-row" type="button" data-ai="1" data-q="nongkrong murah mahasiswa tengah malam begadang">${SVG_SPARK}<span>Nongkrong murah mahasiswa tengah malam</span></button>
+      <div class="pop-group-label">Coba AI Cerdas V4 (Hybrid Neural + BGE-M3 + Geo)</div>
+      <button class="pop-row ai-row" type="button" data-ai="1" data-q="cafe tenang buat nugas dekat UB dibawah 25rb jangan warkop">${SVG_SPARK}<span>Nugas tenang dekat UB di bawah 25rb (non-warkop)</span></button>
+      <button class="pop-row ai-row" type="button" data-ai="1" data-q="matcha dibawah 25rb di lowokwaru">${SVG_SPARK}<span>Matcha di bawah 25rb di Lowokwaru</span></button>
+      <button class="pop-row ai-row" type="button" data-ai="1" data-q="hidden gem kopi enak rating 4.8 bukan warkop">${SVG_SPARK}<span>Hidden gem kopi enak rating 4.8+ (non-warkop)</span></button>
+      <button class="pop-row ai-row" type="button" data-ai="1" data-q="cafe romantis view gunung di batu buat dinner berdua">${SVG_SPARK}<span>Cafe romantis view gunung di Batu buat dinner</span></button>
+      <button class="pop-row ai-row" type="button" data-ai="1" data-q="sumbersekar">${SVG_SPARK}<span>Sumbersekar (deteksi desa/kelurahan otomatis)</span></button>
       <div class="pop-group-label">Filter Cerdas Cepat</div>
       <button class="pop-row" type="button" data-q="kopi susu murah dekat UB 24 jam">${SVG_NAV}<span>Kopi susu murah dekat UB buka 24 jam</span></button>
       <button class="pop-row" type="button" data-q="pasta atau pizza di klojen rating 4.5">${SVG_NAV}<span>Pasta atau pizza di Klojen rating 4.5+</span></button>
-      <button class="pop-row" type="button" data-q="matcha bawah 50rb wfc">${SVG_NAV}<span>Matcha di bawah 50rb cocok WFC</span></button>
     `;
     pop.classList.add('open');
     pop.querySelectorAll('.pop-row').forEach((btn) => {
@@ -3938,14 +4181,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     $('btnAiMode').classList.toggle('active', state.aiMode);
     $('searchPill').classList.toggle('ai-on', state.aiMode);
     $('searchInput').placeholder = state.aiMode
-      ? 'Tanya suasana: tenang nugas, view gunung...'
+      ? 'Tanya AI: nugas dekat UB <25rb, Sumbersekar, hidden gem...'
       : 'Cari cafe, menu, jalan, atau suasana...';
     if (!state.aiMode) {
       state.aiMatches = null;
       state.aiConcepts = [];
+      state.aiSummary = '';
+      state.aiEngine = '';
+      state.aiLatencyMs = null;
+      state.aiGeoFocus = null;
     }
     if (trigger) {
-      if (state.aiMode && state.q.trim().length >= 2) runSemanticSearch(false);
+      if (state.aiMode && state.q.trim().length >= 2) runSemanticSearch(true);
       else applyFilters(true);
     }
   }
@@ -3955,12 +4202,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     if (!state.aiMode || q.length < 2) {
       state.aiMatches = null;
       state.aiConcepts = [];
+      state.aiSummary = '';
+      state.aiGeoFocus = null;
       applyFilters(true);
       return;
     }
     const seq = ++aiReqSeq;
     const bar = $('contextBar');
-    bar.innerHTML = '<span>AI Semantic:</span><span class="ctx-tag">Menganalisis kecocokan suasana...</span>';
+    bar.innerHTML = '<span>AI Cerdas V4:</span><span class="ctx-tag">Memahami lokasi, menu, harga &amp; reranking neural...</span>';
     bar.classList.add('show');
     try {
       let data;
@@ -3985,16 +4234,27 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
       if (seq !== aiReqSeq) return;
       const m = new Map();
       (data.results || []).forEach((item, idx) => {
-        m.set(Number(item.id), { sim: item.similarity_pct, rank: idx });
+        m.set(Number(item.id), {
+          sim: item.similarity_pct,
+          rank: idx,
+          reasons: item.match_reasons || [],
+          dist: item.distance_km != null ? Number(item.distance_km) : null,
+        });
       });
       state.aiMatches = m;
       state.aiConcepts = data.matched_concepts || [];
+      state.aiSummary = data.ai_summary || '';
+      state.aiEngine = data.engine || '';
+      state.aiLatencyMs = data.latency_ms != null ? Number(data.latency_ms) : null;
+      state.aiGeoFocus = data.geo_focus || null;
       applyFilters(true);
-      if (fitAfter && state.filtered.length) fitFilteredBounds();
+      if ((fitAfter || state.aiGeoFocus) && state.filtered.length) fitFilteredBounds();
     } catch (_) {
       if (seq !== aiReqSeq) return;
       state.aiMatches = null;
       state.aiConcepts = [];
+      state.aiSummary = '';
+      state.aiGeoFocus = null;
       applyFilters(true);
     }
   }
@@ -4053,8 +4313,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
     const bar = $('contextBar');
     if (useAi) {
-      const pills = state.aiConcepts.length ? state.aiConcepts : ['Neural ONNX 384-dim'];
-      bar.innerHTML = '<span>AI Semantic:</span>' + pills.map((p) => `<span class="ctx-tag">${escapeHtml(p)}</span>`).join('');
+      const pills = state.aiConcepts.length ? state.aiConcepts : ['Hybrid AI V4'];
+      const engTag = state.aiLatencyMs != null ? `<span class="ctx-engine">${state.aiLatencyMs} ms · BGE-M3</span>` : '';
+      const sumHtml = state.aiSummary ? `<div class="ctx-summary">${escapeHtml(state.aiSummary)}</div>` : '';
+      bar.innerHTML = '<span>AI Cerdas:</span>' + pills.map((p) => `<span class="ctx-tag">${escapeHtml(p)}</span>`).join('') + engTag + sumHtml;
       bar.classList.add('show');
     } else if (sq.pills.length && state.q.trim()) {
       bar.innerHTML = '<span>Filter Cerdas:</span>' + sq.pills.map((p) => `<span class="ctx-tag">${escapeHtml(p)}</span>`).join('');
@@ -4070,12 +4332,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
       c._score = 0;
       c._aiSim = null;
       c._aiRank = 9999;
+      c._aiReasons = null;
 
       if (useAi) {
         const hit = state.aiMatches.get(c.id);
         if (!hit) continue;
         c._aiSim = hit.sim;
         c._aiRank = hit.rank;
+        c._aiReasons = hit.reasons || [];
+        if (hit.dist != null && !state.origin) c._dist = hit.dist;
       }
 
       if (state.onlyOpenNow && c._open !== 'open') continue;
@@ -4171,6 +4436,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
       if (c.rs != null) badges.push(`<span class="signal-badge sent tabular">Sentimen ${c.rs}%</span>`);
 
       const subText = c.mn || c.a || '';
+      const aiReasonHtml = (c._aiReasons && c._aiReasons.length)
+        ? `<div class="row-ai-reason">✦ ${escapeHtml(c._aiReasons.join(' · '))}</div>`
+        : '';
       const isFav = favSet.has(c.id);
       const isCmp = compareIds.includes(c.id);
 
@@ -4183,7 +4451,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
               ${ratingHtml}
             </div>
             <div class="row-meta">${metaParts}</div>
-            ${badges.length ? `<div class="row-highlights">${badges.slice(0, 3).join('')}</div>` : ''}
+            ${badges.length ? `<div class="row-highlights">${badges.slice(0, 4).join('')}</div>` : ''}
+            ${aiReasonHtml}
             ${subText ? `<div class="row-sub">${escapeHtml(subText)}</div>` : ''}
             <div class="row-actions" onclick="event.stopPropagation()">
               <div class="row-act-left">
@@ -5140,9 +5409,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     else $('searchPop').classList.remove('open');
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      if (state.aiMode && state.q.trim().length >= 2) runSemanticSearch(false);
-      else { state.aiMatches = null; applyFilters(true); }
-    }, state.aiMode ? 220 : 120);
+      if (state.aiMode && state.q.trim().length >= 2) runSemanticSearch(true);
+      else { state.aiMatches = null; state.aiSummary = ''; state.aiGeoFocus = null; applyFilters(true); }
+    }, state.aiMode ? 320 : 120);
+  });
+  $('searchInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && state.aiMode && state.q.trim().length >= 2) {
+      e.preventDefault();
+      clearTimeout(searchTimer);
+      $('searchPop').classList.remove('open');
+      runSemanticSearch(true);
+    }
   });
   $('searchClear').addEventListener('click', () => {
     $('searchInput').value = '';

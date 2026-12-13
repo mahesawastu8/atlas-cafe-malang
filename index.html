@@ -2268,6 +2268,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 
   </style>
+<script>window.ATLAS_STATIC_MODE=true;</script>
 </head>
 <body>
   <main class="app-shell view-list" id="appShell">
@@ -2663,7 +2664,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   <script src="https://unpkg.com/qr-code-styling@1.9.2/lib/qr-code-styling.js"></script>
   <script>
 (() => {
-  const IS_STATIC = Boolean(window.ATLAS_STATIC_MODE);
+  const IS_STATIC = Boolean(window.ATLAS_STATIC_MODE) || location.hostname.endsWith('.github.io');
   const IS_PRO_VIEW = !IS_STATIC || new URLSearchParams(location.search).get('pro') === '1';
 
   if (!IS_STATIC && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {

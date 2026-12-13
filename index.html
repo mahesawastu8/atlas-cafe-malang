@@ -2177,7 +2177,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-radius: 999px;
   background: #FEF3C7;
   color: #92400E;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   vertical-align: middle;
 }
@@ -2220,7 +2220,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-radius: 999px;
   background: #FEF3C7;
   color: #92400E;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   vertical-align: middle;
 }
@@ -2232,7 +2232,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-radius: 999px;
   background: var(--sage-soft);
   color: var(--sage);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   vertical-align: middle;
 }
@@ -2870,7 +2870,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
         </div>
       </section>
     </div>
-    <script src="https://unpkg.com/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js"></script>
+    <script src="https://unpkg.com/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js"><\/script>
     <script>
       try {
         if (typeof QRCodeStyling !== 'undefined') {
@@ -2882,7 +2882,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
           }).append(document.getElementById('auditQrBox'));
         }
       } catch(_) {}
-    </script>
+    <\/script>
     </body></html>`;
   }
 
@@ -3791,7 +3791,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
       updateRouteOnMap();
       const modeTxt = data.mode_label || (activeProfile === 'foot' ? 'Jalan Kaki' : (activeProfile === 'motor' ? 'Motor' : 'Mobil'));
       const durTxt = data.duration_label || `${data.duration_min} mnt`;
-      const hint = usedFallbackOrigin ? ' · <span style="color:#F4B982">klik GPS Saya / Pilih di Peta untuk titik awal akurat</span>' : '';
+      const hint = usedFallbackOrigin ? ' · <span style="color:#FCD9B6">klik GPS Saya / Pilih di Peta untuk titik awal akurat</span>' : '';
       $('routeInfo').innerHTML = `<strong>${escapeHtml(c.n)}</strong> · ${data.distance_km} km (<strong>${escapeHtml(durTxt)} ${escapeHtml(modeTxt)}</strong>) <span class="rt-from-lbl" style="opacity:.78">dari ${escapeHtml(from.label)}</span>${hint}`;
       const b = new maplibregl.LngLatBounds([from.lon, from.lat], [from.lon, from.lat]);
       b.extend([c.lo, c.la]);
@@ -4562,7 +4562,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
         return `
           <tr>
             <td class="score-good tabular">${l.score}</td>
-            <td><strong>${escapeHtml(l.nama_cafe)}</strong> ${tierBadge}${menuBadge}<div style="font-size:11px;color:var(--ink-tertiary)">Rating ${l.rating != null ? Number(l.rating).toFixed(1) : '-'}${l.kisaran_harga ? ' · ' + escapeHtml(l.kisaran_harga) : ''}${l.instagram ? ' · ' + escapeHtml(l.instagram) : ''}</div></td>
+            <td><strong>${escapeHtml(l.nama_cafe)}</strong> ${tierBadge}${menuBadge}<div style="font-size:12px;color:var(--ink-tertiary)">Rating ${l.rating != null ? Number(l.rating).toFixed(1) : '-'}${l.kisaran_harga ? ' · ' + escapeHtml(l.kisaran_harga) : ''}${l.instagram ? ' · ' + escapeHtml(l.instagram) : ''}</div></td>
             <td>${escapeHtml(l.kecamatan)}</td>
             <td class="tabular">${l.jumlah_ulasan.toLocaleString('id-ID')}</td>
             <td>${l.gaps.map((g) => `<span class="gap-pill">${escapeHtml(g)}</span>`).join('')}</td>

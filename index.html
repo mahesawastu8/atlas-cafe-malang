@@ -2544,6 +2544,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
         <button class="bi-tab" data-bitab="market" type="button">Kuadran Pasar (40 Kec)</button>
         <button class="bi-tab" data-bitab="economics" type="button">Korelasi &amp; Harga Menu</button>
         <button class="bi-tab" data-bitab="sentiment" type="button">Radar Sentimen</button>
+        <button class="bi-tab" data-bitab="statlab" type="button">Lab Statistik Pro</button>
         <button class="bi-tab" data-bitab="leads" type="button">Lead Sniper B2B</button>
       </div>
 
@@ -2619,6 +2620,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
       </div>
 
       <!-- TAB 4: SENTIMENT RADAR & WEAKNESS INTELLIGENCE -->
+      <!-- TAB: STATISTICAL & SPATIAL ECONOMETRICS LAB -->
+      <div class="bi-pane" id="biPane-statlab">
+        <div id="biStatLab"></div>
+      </div>
+
       <div class="bi-pane" id="biPane-sentiment">
         <div class="kpi-strip" id="biSentKpis"></div>
         <div class="bi-grid">
@@ -4859,11 +4865,159 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     `;
   }
 
+  function renderStatLabHtml(d) {
+    const lab = d.statistical_lab || {};
+    const root = $('biStatLab');
+    if (!root) return;
+    if (!lab.ols_regression) { root.innerHTML = '<div class="chart-panel"><p>Lab statistik belum tersedia pada data ini.</p></div>'; return; }
+    const fmt = (v) => Number(v).toLocaleString('id-ID');
+    const rp = (v) => 'Rp ' + fmt(v);
+    const ols = lab.ols_regression;
+    const mw = lab.mann_whitney_lifts || [];
+    const ineq = lab.market_inequality || {};
+    const sp = lab.spatial_econometrics || {};
+    const pe = lab.price_econometrics || {};
+    const qa = lab.quality_and_anomalies || {};
+    const kw = pe.regional_kruskal_wallis || {};
+    const sigCls = (s) => (s === 'ns' ? 'color:#8C8177' : 'color:#16654B;font-weight:800');
+
+    const olsRows = (ols.coefficients || []).map((c) => `
+      <tr><td><strong>${escapeHtml(c.feature)}</strong><div style="font-size:11.5px;color:var(--ink-tertiary)">Prevalensi ${c.prevalence_pct}% cafe</div></td>
+      <td class="tabular">${c.beta > 0 ? '+' : ''}${c.beta}</td><td class="tabular">${c.std_beta > 0 ? '+' : ''}${c.std_beta}</td>
+      <td class="tabular">${c.t_stat}</td><td class="tabular">${escapeHtml(c.p_label)}</td>
+      <td style="${sigCls(c.sig)}">${escapeHtml(c.sig)}</td>
+      <td class="tabular" style="font-weight:800;color:${c.pct_lift >= 0 ? '#16654B' : '#B84A24'}">${c.pct_lift > 0 ? '+' : ''}${c.pct_lift}%</td></tr>`).join('');
+
+    const mwRows = mw.map((m) => `
+      <tr><td><strong>${escapeHtml(m.factor)}</strong></td>
+      <td class="tabular">${fmt(m.n_with)} / ${fmt(m.n_without)}</td>
+      <td class="tabular">${m.median_with} vs ${m.median_without}</td>
+      <td class="tabular" style="font-weight:800">${m.median_ratio}x</td>
+      <td class="tabular">[${m.ci95_diff[0]}, ${m.ci95_diff[1]}]</td>
+      <td class="tabular">${m.rank_biserial_r > 0 ? '+' : ''}${m.rank_biserial_r} (${escapeHtml(m.effect_size)})</td>
+      <td class="tabular">${escapeHtml(m.p_label)} <span style="${sigCls(m.sig)}">${escapeHtml(m.sig)}</span></td></tr>`).join('');
+
+    const kelRows = (sp.top20_kelurahan || []).slice(0, 15).map((k) => `
+      <tr><td><strong>${escapeHtml(k.kelurahan)}</strong></td><td>${escapeHtml(k.kecamatan)}</td><td class="tabular">${k.count}</td>
+      <td class="tabular">${fmt(k.total_reviews)}</td><td class="tabular">${k.median_reviews}</td>
+      <td class="tabular">${k.avg_rating}</td><td class="tabular">${k.median_nn_m} m</td><td class="tabular">${k.median_comp_500m}</td>
+      <td class="tabular">${k.median_price_rb != null ? 'Rp ' + k.median_price_rb + ' rb' : '-'}</td></tr>`).join('');
+
+    const idxRows = (pe.coffee_index || []).map((b) => `
+      <tr><td><strong>${escapeHtml(b.item)}</strong></td><td class="tabular">${fmt(b.n_items)}</td>
+      <td class="tabular">${rp(b.p25_rp)}</td><td class="tabular" style="font-weight:800">${rp(b.median_rp)}</td>
+      <td class="tabular">${rp(b.p75_rp)}</td><td class="tabular">${rp(b.p90_rp)}</td><td class="tabular">${b.cv_pct}%</td></tr>`).join('');
+
+    const regRows = (kw.regions || []).map((r) => `
+      <tr><td><strong>${escapeHtml(r.region)}</strong></td><td class="tabular">${fmt(r.n_cafes)}</td>
+      <td class="tabular">${rp(r.p25_rp)}</td><td class="tabular" style="font-weight:800">${rp(r.median_rp)}</td>
+      <td class="tabular">${rp(r.mean_rp)}</td><td class="tabular">${rp(r.p75_rp)}</td></tr>`).join('');
+
+    const cafeRow = (x, extra) => `<tr><td><strong>${escapeHtml(x.nama_cafe)}</strong></td><td>${escapeHtml(x.kecamatan)}</td>
+      <td class="tabular">${Number(x.rating).toFixed(1)}</td><td class="tabular">${fmt(x.jumlah_ulasan)}</td>${extra}
+      <td><button class="ghost-btn" type="button" onclick="openDetailFromBi(${x.id})">Detail</button></td></tr>`;
+    const ebRows = (qa.empirical_bayes_top15 || []).slice(0, 10).map((x, i) => cafeRow(x, `<td class="tabular" style="font-weight:800">${x.bayes_rating}</td><td class="tabular">${x.sentiment != null ? x.sentiment + '%' : '-'}</td>`)).join('');
+    const gemRows = (qa.undervalued_hidden_gems || []).map((x) => cafeRow(x, `<td class="tabular">${x.sentiment}%</td><td>${escapeHtml(x.kisaran_harga)}</td>`)).join('');
+    const warnRows = (qa.early_churn_warnings || []).map((x) => cafeRow(x, `<td class="tabular" style="color:#B84A24;font-weight:800">${x.sentiment}%</td><td style="font-size:12px">${escapeHtml(x.gap_note)}</td>`)).join('');
+    const riseRows = (qa.rising_turnaround_stars || []).map((x) => cafeRow(x, `<td class="tabular" style="color:#16654B;font-weight:800">${x.sentiment}%</td><td style="font-size:12px">${escapeHtml(x.gap_note)}</td>`)).join('');
+    const hub = sp.most_crowded_hub || {};
+
+    root.innerHTML = `
+      <div class="kpi-strip-6" style="margin-bottom:18px;">
+        <div class="kpi-cell"><div class="kpi-val tabular">${ols.r_squared_pct}%</div><div class="kpi-lbl">R² Model OLS (n=${fmt(ols.n)})</div><div class="kpi-sub">F=${ols.f_stat}, p ${escapeHtml(ols.f_p_label)}</div></div>
+        <div class="kpi-cell"><div class="kpi-val tabular">${ineq.gini_reviews}</div><div class="kpi-lbl">Koefisien Gini Ulasan</div><div class="kpi-sub">Top ${ineq.pareto_top_pct_for_80}% cafe (${fmt(ineq.pareto_top_cafes_for_80)}) = 80% ulasan</div></div>
+        <div class="kpi-cell"><div class="kpi-val tabular">${sp.median_nn_m} m</div><div class="kpi-lbl">Median Jarak Tetangga Terdekat</div><div class="kpi-sub">P10 ${sp.p10_nn_m} m · P90 ${sp.p90_nn_m} m</div></div>
+        <div class="kpi-cell"><div class="kpi-val tabular">${sp.clark_evans_r}</div><div class="kpi-lbl">Indeks Clark-Evans (R)</div><div class="kpi-sub">Z=${sp.clark_evans_z}, p ${escapeHtml(sp.clark_evans_p)} · ${escapeHtml(sp.pattern_label || '')}</div></div>
+        <div class="kpi-cell"><div class="kpi-val tabular">${sp.median_comp_1km}</div><div class="kpi-lbl">Median Kompetitor dlm 1 km</div><div class="kpi-sub">Dalam 500 m: ${sp.median_comp_500m}</div></div>
+        <div class="kpi-cell"><div class="kpi-val tabular">+${kw.batu_vs_malang_premium_pct != null ? kw.batu_vs_malang_premium_pct : 0}%</div><div class="kpi-lbl">Premi Harga Median Kota Batu</div><div class="kpi-sub">Kruskal-Wallis H=${kw.h_stat}, p ${escapeHtml(kw.p_label || '')}</div></div>
+      </div>
+
+      <div class="chart-panel" style="margin-bottom:18px;">
+        <h3>1. Regresi OLS Multivariat (Ceteris Paribus) — Faktor Penentu Volume Ulasan</h3>
+        <p style="margin:-4px 0 10px;font-size:12px;color:var(--ink-secondary);">Variabel terikat: <em>${escapeHtml(ols.target)}</em>. Metode: ${escapeHtml(ols.method)}. Koefisien menunjukkan pengaruh tiap faktor dengan faktor lain dikontrol; <strong>Lift %</strong> = (e<sup>β</sup> − 1). Ini hubungan statistik, bukan bukti sebab-akibat.</p>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Faktor</th><th>β</th><th>β Standar</th><th>t (HC3)</th><th>p-value</th><th>Sig.</th><th>Lift Ulasan</th></tr></thead><tbody>${olsRows}</tbody></table></div>
+      </div>
+
+      <div class="chart-panel" style="margin-bottom:18px;">
+        <h3>2. Uji Mann-Whitney U (Non-Parametrik) + Bootstrap 95% CI + Effect Size</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Faktor</th><th>n (Ya / Tidak)</th><th>Median Ulasan (Ya vs Tidak)</th><th>Rasio Median</th><th>CI 95% Selisih Median</th><th>Rank-Biserial r</th><th>p-value</th></tr></thead><tbody>${mwRows}</tbody></table></div>
+      </div>
+
+      <div class="bi-grid">
+        <div class="chart-panel">
+          <h3>3. Kurva Lorenz Konsentrasi Ulasan (Gini ${ineq.gini_reviews})</h3>
+          <div class="chart-canvas" id="chartLorenz" style="height:280px;"></div>
+          <p style="font-size:12px;color:var(--ink-secondary);margin:8px 0 0;">Top 10% cafe = <strong>${ineq.top10_pct_review_share}%</strong> seluruh ulasan · CR4 ${ineq.cr4_pct}% · CR10 ${ineq.cr10_pct}% · CR50 ${ineq.cr50_pct}% · Skewness ${ineq.review_skewness} · Shannon H′ ${ineq.shannon_entropy} (Pielou J′ ${ineq.pielou_evenness}, ${ineq.genre_count} jenis).</p>
+        </div>
+        <div class="chart-panel">
+          <h3>4. Kepadatan Spasial (cKDTree, ${fmt(sp.n_geolocated)} titik GPS)</h3>
+          <p style="font-size:13px;line-height:1.6;margin:4px 0;">Rata-rata jarak ke cafe terdekat <strong>${sp.mean_nn_m} m</strong>; Clark-Evans R = <strong>${sp.clark_evans_r}</strong> (R &lt; 1 = mengelompok) → <strong>${escapeHtml(sp.pattern_label || '')}</strong>.</p>
+          <p style="font-size:13px;line-height:1.6;margin:4px 0;">Titik paling padat: <strong>${escapeHtml(hub.nama_cafe || '-')}</strong> (${escapeHtml(hub.kecamatan || '')}) dengan <strong>${hub.competitors_500m}</strong> cafe dalam 500 m dan <strong>${hub.competitors_1km}</strong> dalam 1 km.</p>
+          <p style="font-size:12px;color:var(--ink-secondary);margin:8px 0 0;">Catatan: area studi dihitung dari kotak persentil 2–98 koordinat sehingga tidak dibesar-besarkan oleh satu titik pedesaan terjauh.</p>
+        </div>
+      </div>
+
+      <div class="chart-panel" style="margin:18px 0;">
+        <h3>5. 15 Koridor Mikro (Kelurahan/Desa) dengan Cafe Terbanyak</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Kelurahan</th><th>Kecamatan</th><th>Jml Cafe</th><th>Total Ulasan</th><th>Median Ulasan</th><th>Rating Rata2</th><th>Median Jarak Tetangga</th><th>Median Kompetitor 500 m</th><th>Median Harga</th></tr></thead><tbody>${kelRows}</tbody></table></div>
+      </div>
+
+      <div class="chart-panel" style="margin-bottom:18px;">
+        <h3>6. Indeks Harga Menu Malang Raya (Dari Item Menu Terverifikasi)</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Kategori Item</th><th>n Item</th><th>P25</th><th>Median</th><th>P75</th><th>P90</th><th>CV</th></tr></thead><tbody>${idxRows}</tbody></table></div>
+        <h3 style="margin-top:18px;">Perbandingan Harga Median per Wilayah (Uji Kruskal-Wallis H=${kw.h_stat}, p ${escapeHtml(kw.p_label || '')})</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Wilayah</th><th>n Cafe</th><th>P25</th><th>Median</th><th>Rata-rata</th><th>P75</th></tr></thead><tbody>${regRows}</tbody></table></div>
+      </div>
+
+      <div class="chart-panel" style="margin-bottom:18px;">
+        <h3>7. Peringkat Kualitas Empirical Bayes (Prior ★${qa.prior_mean_rating}, bobot m=${qa.prior_weight_m}; Cafe Independen ≥30 Ulasan)</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Cafe</th><th>Kecamatan</th><th>Rating</th><th>Ulasan</th><th>Skor Bayes</th><th>Sentimen</th><th>Aksi</th></tr></thead><tbody>${ebRows}</tbody></table></div>
+      </div>
+
+      <div class="chart-panel" style="margin-bottom:18px;">
+        <h3>8. Hidden Gem Terbukti (Independen, ≥4,7★, Sentimen ≥92%, 25–250 Ulasan, Harga ≤ Rp 30 rb)</h3>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Cafe</th><th>Kecamatan</th><th>Rating</th><th>Ulasan</th><th>Sentimen</th><th>Harga</th><th>Aksi</th></tr></thead><tbody>${gemRows}</tbody></table></div>
+      </div>
+
+      <div class="bi-grid">
+        <div class="chart-panel">
+          <h3>9. Peringatan Dini: Rating Tinggi, Sentimen Ulasan Terbaru Turun</h3>
+          <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Cafe</th><th>Kec.</th><th>Rating</th><th>Ulasan</th><th>Sentimen</th><th>Catatan</th><th></th></tr></thead><tbody>${warnRows || '<tr><td colspan="7">Tidak ada.</td></tr>'}</tbody></table></div>
+        </div>
+        <div class="chart-panel">
+          <h3>10. Bintang Bangkit: Sentimen Ulasan Terbaru Melampaui Rating Lama</h3>
+          <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Cafe</th><th>Kec.</th><th>Rating</th><th>Ulasan</th><th>Sentimen</th><th>Catatan</th><th></th></tr></thead><tbody>${riseRows || '<tr><td colspan="7">Tidak ada.</td></tr>'}</tbody></table></div>
+        </div>
+      </div>
+      <p style="font-size:11.5px;color:var(--ink-tertiary);margin:12px 2px;">Semua angka dihitung langsung dari data scraping (numpy + scipy). Peringatan/bintang bangkit memakai minimal 4 ulasan teks yang dianalisis, sehingga bersifat indikatif, bukan vonis.</p>
+    `;
+  }
+
   function renderActiveBiCharts() {
     if (!biDataCache || typeof echarts === 'undefined') return;
     const d = biDataCache;
     disposeBiCharts();
 
+    if (activeBiTab === 'statlab') {
+      renderStatLabHtml(d);
+      const lor = (((d.statistical_lab || {}).market_inequality || {}).lorenz_curve) || [];
+      const el = $('chartLorenz');
+      if (el && lor.length) {
+        const cl = echarts.init(el);
+        cl.setOption({
+          tooltip: { trigger: 'axis', valueFormatter: (v) => v + '%' },
+          grid: { left: 48, right: 18, top: 16, bottom: 36 },
+          xAxis: { type: 'category', name: '% cafe (urut ulasan terkecil)', nameLocation: 'middle', nameGap: 24, data: lor.map((x) => x.cafe_pct + '%') },
+          yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
+          series: [
+            { name: 'Garis Kesetaraan', type: 'line', data: lor.map((x) => x.cafe_pct), symbol: 'none', lineStyle: { type: 'dashed', color: '#8C8177' } },
+            { name: 'Kurva Lorenz Ulasan', type: 'line', data: lor.map((x) => x.review_pct), areaStyle: { color: 'rgba(184, 74, 36, 0.16)' }, lineStyle: { color: '#B84A24', width: 3 }, itemStyle: { color: '#B84A24' } }
+          ]
+        });
+        biCharts.push(cl);
+      }
+      return;
+    }
     if (activeBiTab === 'market') {
       const qEl = $('chartQuadrant');
       const cq = echarts.init(qEl);
